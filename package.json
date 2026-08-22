@@ -9,6 +9,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "server": "node server/index.js",
+    "build:android:preview": "npx eas-cli build --platform android --profile preview",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
