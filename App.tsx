@@ -17,7 +17,7 @@ import {
   type ImpactSeverity,
 } from './src/impactDetector';
 import { loadImpactEvents, saveImpactEvents } from './src/eventStorage';
-import { syncImpactEvents } from './src/api';
+import { fetchRoadIssues, syncImpactEvents, type RoadIssue } from './src/api';
 import MapView, { Marker, type Region } from 'react-native-maps';
 
 export type ImpactEvent = {
@@ -65,6 +65,8 @@ export default function App() {
   const [mapRegion, setMapRegion] = useState<Region>(DEFAULT_REGION);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState('');
+  const [sharedIssues, setSharedIssues] = useState<RoadIssue[]>([]);
+  const [isRefreshingShared, setIsRefreshingShared] = useState(false);
 
   const latestLocation = useRef<Location.LocationObject | null>(null);
   const lastImpactAt = useRef(0);
@@ -203,6 +205,21 @@ export default function App() {
     setCurrentSpeed(null);
   };
 
+  const refreshSharedReports = async () => {
+    if (isRefreshingShared) return;
+
+    setIsRefreshingShared(true);
+    try {
+      const issues = await fetchRoadIssues();
+      setSharedIssues(issues);
+      setSyncMessage(`${issues.length} shared road issue(s) found.`);
+    } catch {
+      setSyncMessage('Shared reports unavailable. Start the local API and try again.');
+    } finally {
+      setIsRefreshingShared(false);
+    }
+  };
+
   const syncEvents = async () => {
     if (isSyncing || events.length === 0) {
       if (events.length === 0) setSyncMessage('There are no events to sync yet.');
@@ -214,6 +231,7 @@ export default function App() {
     try {
       const result = await syncImpactEvents(events);
       setSyncMessage(`${result.accepted} new event(s) uploaded.`);
+      await refreshSharedReports();
     } catch {
       setSyncMessage('Sync unavailable. Start the local API and try again.');
     } finally {
@@ -289,7 +307,18 @@ export default function App() {
               <Text style={styles.cardLabel}>ROAD MAP</Text>
               <Text style={styles.mapTitle}>Possible impact locations</Text>
             </View>
-            <Text style={styles.mapHint}>{events.length} reports</Text>
+            <Pressable
+              accessibilityRole="button"
+              disabled={isRefreshingShared}
+              onPress={refreshSharedReports}
+              style={({ pressed }) => [styles.mapRefreshButton, pressed && styles.buttonPressed]}
+            >
+              {isRefreshingShared ? (
+                <ActivityIndicator color="#5963cd" size="small" />
+              ) : (
+                <Text style={styles.mapRefreshText}>Refresh</Text>
+              )}
+            </Pressable>
           </View>
           <MapView style={styles.map} initialRegion={DEFAULT_REGION} region={mapRegion}>
             {events.map((event) =>
@@ -304,11 +333,20 @@ export default function App() {
                         ? '#e1a52e'
                         : '#6570e8'
                   }
-                  title="Possible road impact"
+                  title="Local possible road impact"
                   description={`${event.severity} · ${formatSpeed(event.speedKmh)}`}
                 />
               ) : null,
             )}
+            {sharedIssues.map((issue) => (
+              <Marker
+                key={`shared-${issue.key}`}
+                coordinate={{ latitude: issue.latitude, longitude: issue.longitude }}
+                pinColor={issue.severity === 'High' ? '#a72e3e' : '#3d52bd'}
+                title="Shared road issue"
+                description={`${issue.reports} report(s) · ${issue.confidence}% confidence`}
+              />
+            ))}
           </MapView>
         </View>
 
@@ -524,10 +562,19 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     marginTop: 6,
   },
-  mapHint: {
-    color: '#777c90',
+  mapRefreshButton: {
+    alignItems: 'center',
+    backgroundColor: '#e4e7ff',
+    borderRadius: 10,
+    justifyContent: 'center',
+    minHeight: 30,
+    minWidth: 62,
+    paddingHorizontal: 9,
+  },
+  mapRefreshText: {
+    color: '#5963cd',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   map: {
     height: 250,

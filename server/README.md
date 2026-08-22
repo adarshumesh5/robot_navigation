@@ -15,6 +15,7 @@ The API listens on port `8787`.
 - `GET /health` checks that the server is running.
 - `GET /api/events` lists stored events.
 - `POST /api/events` accepts a batch of events.
+- `GET /api/road-issues` groups nearby events and returns confidence scores.
 
 When testing on a physical phone, set `EXPO_PUBLIC_API_URL` to the computer's local network address, for example:
 
