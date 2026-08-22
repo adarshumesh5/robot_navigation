@@ -64,6 +64,16 @@ server/README.md         API-specific instructions
 
 A simulator can check the interface, but a physical phone is required to test the accelerometer, gyroscope, GPS, and real road vibration.
 
+## Run the PC browser demo
+
+The browser demo lets you test the user interface and full event workflow without Android Studio or a phone. It uses synthetic readings rather than your computer's real motion sensors.
+
+```bash
+npm run web
+```
+
+Open the local URL shown by Expo, then use **Generate sample trip** or **Simulate impact**. You can review the event list, severity, coordinates, local browser map preview, and the Sync/Refresh controls. The PC map is a visual preview; Android and iPhone builds use the OpenStreetMap tile map.
+
 ## Run the local synchronization API
 
 The app can work without the API. To test uploading and shared reports, open a second terminal in the project directory and run:
@@ -174,4 +184,5 @@ This prototype needs additional work before public distribution:
 - testing across phone models, vehicles, and road types,
 - administrator dashboard and authority reporting workflow,
 - signed Android and iOS builds,
-- a production map-tile provider or responsibly hosted OpenStreetMap tiles.
+- a production map-tile provider or responsibly hosted OpenStreetMap tiles,
+- a tested browser demo or Android emulator workflow for regression testing.

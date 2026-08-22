@@ -19,7 +19,7 @@ import {
 } from './src/impactDetector';
 import { loadImpactEvents, saveImpactEvents } from './src/eventStorage';
 import { fetchRoadIssues, syncImpactEvents, type RoadIssue } from './src/api';
-import MapView, { Marker, UrlTile, type Region } from 'react-native-maps';
+import MapPanel from './src/MapPanel';
 
 export type ImpactEvent = {
   id: string;
@@ -34,11 +34,9 @@ export type ImpactEvent = {
 export type { ImpactSeverity } from './src/impactDetector';
 
 const LOCATION_INTERVAL_MS = 1000;
-const DEFAULT_REGION: Region = {
-  latitude: 20,
-  longitude: 0,
-  latitudeDelta: 80,
-  longitudeDelta: 80,
+const DEMO_LOCATION = {
+  latitude: 20.5937,
+  longitude: 78.9629,
 };
 
 function formatSpeed(speedKmh: number | null): string {
@@ -63,7 +61,7 @@ export default function App() {
   const [currentSpeed, setCurrentSpeed] = useState<number | null>(null);
   const [events, setEvents] = useState<ImpactEvent[]>([]);
   const [storageReady, setStorageReady] = useState(false);
-  const [mapRegion, setMapRegion] = useState<Region>(DEFAULT_REGION);
+  const [currentLocation, setCurrentLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState('');
   const [sharedIssues, setSharedIssues] = useState<RoadIssue[]>([]);
@@ -97,7 +95,7 @@ export default function App() {
   }, [events, storageReady]);
 
   useEffect(() => {
-    if (!isTracking) return undefined;
+    if (!isTracking || Platform.OS === 'web') return undefined;
 
     Accelerometer.setUpdateInterval(SENSOR_INTERVAL_MS);
     Gyroscope.setUpdateInterval(SENSOR_INTERVAL_MS);
@@ -160,6 +158,13 @@ export default function App() {
     setPermissionMessage('');
 
     try {
+      if (Platform.OS === 'web') {
+        setCurrentLocation(DEMO_LOCATION);
+        setCurrentSpeed(32);
+        setIsTracking(true);
+        return;
+      }
+
       const permission = await Location.requestForegroundPermissionsAsync();
       if (permission.status !== 'granted') {
         setPermissionMessage(
@@ -178,16 +183,10 @@ export default function App() {
           latestLocation.current = location;
           const speed = location.coords.speed;
           setCurrentSpeed(speed === null ? null : Math.max(0, speed * 3.6));
-          setMapRegion((previousRegion) =>
-            previousRegion === DEFAULT_REGION
-              ? {
-                  latitude: location.coords.latitude,
-                  longitude: location.coords.longitude,
-                  latitudeDelta: 0.03,
-                  longitudeDelta: 0.03,
-                }
-              : previousRegion,
-          );
+          setCurrentLocation({
+            latitude: location.coords.latitude,
+            longitude: location.coords.longitude,
+          });
         },
       );
 
@@ -204,6 +203,68 @@ export default function App() {
     locationSubscription.current = null;
     setIsTracking(false);
     setCurrentSpeed(null);
+  };
+
+  const addDemoImpact = (severity: ImpactSeverity = 'Medium') => {
+    const now = Date.now();
+    const offset = (events.length % 4) * 0.00035;
+    const magnitude = severity === 'High' ? 1.25 : severity === 'Medium' ? 0.9 : 0.65;
+    const demoEvent: ImpactEvent = {
+      id: `demo-${now}`,
+      timestamp: new Date(now),
+      magnitude,
+      severity,
+      speedKmh: 32,
+      latitude: DEMO_LOCATION.latitude + offset,
+      longitude: DEMO_LOCATION.longitude + offset,
+    };
+
+    setCurrentLocation(DEMO_LOCATION);
+    setCurrentSpeed(32);
+    setLastMotion(magnitude);
+    setEvents((currentEvents) => [demoEvent, ...currentEvents].slice(0, 20));
+  };
+
+  const generateDemoEvents = () => {
+    setIsTracking(true);
+    setCurrentLocation(DEMO_LOCATION);
+    setCurrentSpeed(32);
+    setEvents([
+      {
+        id: `demo-${Date.now()}-high`,
+        timestamp: new Date(),
+        magnitude: 1.25,
+        severity: 'High',
+        speedKmh: 32,
+        latitude: DEMO_LOCATION.latitude,
+        longitude: DEMO_LOCATION.longitude,
+      },
+      {
+        id: `demo-${Date.now()}-medium`,
+        timestamp: new Date(Date.now() - 60_000),
+        magnitude: 0.9,
+        severity: 'Medium',
+        speedKmh: 29,
+        latitude: DEMO_LOCATION.latitude + 0.0006,
+        longitude: DEMO_LOCATION.longitude + 0.0005,
+      },
+      {
+        id: `demo-${Date.now()}-low`,
+        timestamp: new Date(Date.now() - 120_000),
+        magnitude: 0.65,
+        severity: 'Low',
+        speedKmh: 27,
+        latitude: DEMO_LOCATION.latitude - 0.0005,
+        longitude: DEMO_LOCATION.longitude + 0.0007,
+      },
+    ]);
+    setSyncMessage('Demo events generated on this computer.');
+  };
+
+  const clearDemoEvents = () => {
+    setEvents([]);
+    setSharedIssues([]);
+    setSyncMessage('Demo events cleared.');
   };
 
   const refreshSharedReports = async () => {
@@ -302,65 +363,49 @@ export default function App() {
           </View>
         </View>
 
-        <View style={styles.mapCard}>
-          <View style={styles.mapHeader}>
-            <View>
-              <Text style={styles.cardLabel}>ROAD MAP</Text>
-              <Text style={styles.mapTitle}>Possible impact locations</Text>
+        <MapPanel
+          events={events}
+          sharedIssues={sharedIssues}
+          currentLocation={currentLocation}
+          onRefresh={refreshSharedReports}
+          isRefreshing={isRefreshingShared}
+        />
+
+        {Platform.OS === 'web' ? (
+          <View style={styles.demoCard}>
+            <Text style={styles.cardLabel}>PC DEMO CONTROLS</Text>
+            <Text style={styles.demoTitle}>Try the workflow without a phone</Text>
+            <Text style={styles.demoText}>
+              These buttons create safe sample readings. They do not use your computer's real motion sensors.
+            </Text>
+            <View style={styles.demoButtons}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={generateDemoEvents}
+                style={({ pressed }) => [styles.demoButton, pressed && styles.buttonPressed]}
+              >
+                <Text style={styles.demoButtonText}>Generate sample trip</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setIsTracking(true);
+                  addDemoImpact();
+                }}
+                style={({ pressed }) => [styles.demoButtonSecondary, pressed && styles.buttonPressed]}
+              >
+                <Text style={styles.demoButtonSecondaryText}>Simulate impact</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={clearDemoEvents}
+                style={({ pressed }) => [styles.demoButtonSecondary, pressed && styles.buttonPressed]}
+              >
+                <Text style={styles.demoButtonSecondaryText}>Clear events</Text>
+              </Pressable>
             </View>
-            <Pressable
-              accessibilityRole="button"
-              disabled={isRefreshingShared}
-              onPress={refreshSharedReports}
-              style={({ pressed }) => [styles.mapRefreshButton, pressed && styles.buttonPressed]}
-            >
-              {isRefreshingShared ? (
-                <ActivityIndicator color="#5963cd" size="small" />
-              ) : (
-                <Text style={styles.mapRefreshText}>Refresh</Text>
-              )}
-            </Pressable>
           </View>
-          <MapView
-            style={styles.map}
-            initialRegion={DEFAULT_REGION}
-            region={mapRegion}
-            mapType={Platform.OS === 'android' ? 'none' : 'standard'}
-          >
-            <UrlTile
-              urlTemplate="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-              maximumZ={19}
-              tileSize={256}
-            />
-            {events.map((event) =>
-              event.latitude !== null && event.longitude !== null ? (
-                <Marker
-                  key={event.id}
-                  coordinate={{ latitude: event.latitude, longitude: event.longitude }}
-                  pinColor={
-                    event.severity === 'High'
-                      ? '#d45b67'
-                      : event.severity === 'Medium'
-                        ? '#e1a52e'
-                        : '#6570e8'
-                  }
-                  title="Local possible road impact"
-                  description={`${event.severity} · ${formatSpeed(event.speedKmh)}`}
-                />
-              ) : null,
-            )}
-            {sharedIssues.map((issue) => (
-              <Marker
-                key={`shared-${issue.key}`}
-                coordinate={{ latitude: issue.latitude, longitude: issue.longitude }}
-                pinColor={issue.severity === 'High' ? '#a72e3e' : '#3d52bd'}
-                title="Shared road issue"
-                description={`${issue.reports} report(s) · ${issue.confidence}% confidence`}
-              />
-            ))}
-          </MapView>
-          <Text style={styles.mapAttribution}>© OpenStreetMap contributors</Text>
-        </View>
+        ) : null}
 
         <View style={styles.sectionHeader}>
           <View>
@@ -419,9 +464,9 @@ export default function App() {
 
         <View style={styles.nextCard}>
           <Text style={styles.cardLabel}>COMING NEXT</Text>
-          <Text style={styles.nextTitle}>Map and shared reports</Text>
+          <Text style={styles.nextTitle}>Real-world calibration</Text>
           <Text style={styles.nextText}>
-            The next step will save confirmed events and show repeated reports on a shared road map.
+            The next step is to compare these sample events with real phone readings and tune the detector for different vehicles and roads.
           </Text>
         </View>
       </ScrollView>
@@ -554,49 +599,55 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     marginTop: 10,
   },
-  mapCard: {
-    backgroundColor: '#ffffff',
-    borderColor: '#e8eaf2',
+  demoCard: {
+    backgroundColor: '#eef0ff',
     borderRadius: 20,
-    borderWidth: 1,
-    marginTop: 24,
-    overflow: 'hidden',
+    marginTop: 18,
+    padding: 20,
   },
-  mapHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    padding: 16,
-  },
-  mapTitle: {
-    color: '#252942',
-    fontSize: 16,
+  demoTitle: {
+    color: '#272d6b',
+    fontSize: 17,
     fontWeight: '800',
+    marginTop: 8,
+  },
+  demoText: {
+    color: '#60678e',
+    fontSize: 14,
+    lineHeight: 20,
     marginTop: 6,
   },
-  mapRefreshButton: {
-    alignItems: 'center',
-    backgroundColor: '#e4e7ff',
-    borderRadius: 10,
-    justifyContent: 'center',
-    minHeight: 30,
-    minWidth: 62,
-    paddingHorizontal: 9,
+  demoButtons: {
+    marginTop: 14,
   },
-  mapRefreshText: {
-    color: '#5963cd',
-    fontSize: 12,
+  demoButton: {
+    alignItems: 'center',
+    backgroundColor: '#6570e8',
+    borderRadius: 12,
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingHorizontal: 14,
+  },
+  demoButtonText: {
+    color: '#ffffff',
+    fontSize: 13,
     fontWeight: '800',
   },
-  map: {
-    height: 250,
-    width: '100%',
+  demoButtonSecondary: {
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+    borderColor: '#cfd4ff',
+    borderRadius: 12,
+    borderWidth: 1,
+    justifyContent: 'center',
+    marginTop: 8,
+    minHeight: 44,
+    paddingHorizontal: 14,
   },
-  mapAttribution: {
-    color: '#777c90',
-    fontSize: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  demoButtonSecondaryText: {
+    color: '#5963cd',
+    fontSize: 13,
+    fontWeight: '800',
   },
   sectionHeader: {
     alignItems: 'center',
