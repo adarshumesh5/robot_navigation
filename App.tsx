@@ -17,6 +17,7 @@ import {
   type ImpactSeverity,
 } from './src/impactDetector';
 import { loadImpactEvents, saveImpactEvents } from './src/eventStorage';
+import { syncImpactEvents } from './src/api';
 import MapView, { Marker, type Region } from 'react-native-maps';
 
 export type ImpactEvent = {
@@ -62,6 +63,8 @@ export default function App() {
   const [events, setEvents] = useState<ImpactEvent[]>([]);
   const [storageReady, setStorageReady] = useState(false);
   const [mapRegion, setMapRegion] = useState<Region>(DEFAULT_REGION);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState('');
 
   const latestLocation = useRef<Location.LocationObject | null>(null);
   const lastImpactAt = useRef(0);
@@ -200,6 +203,24 @@ export default function App() {
     setCurrentSpeed(null);
   };
 
+  const syncEvents = async () => {
+    if (isSyncing || events.length === 0) {
+      if (events.length === 0) setSyncMessage('There are no events to sync yet.');
+      return;
+    }
+
+    setIsSyncing(true);
+    setSyncMessage('');
+    try {
+      const result = await syncImpactEvents(events);
+      setSyncMessage(`${result.accepted} new event(s) uploaded.`);
+    } catch {
+      setSyncMessage('Sync unavailable. Start the local API and try again.');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" />
@@ -298,8 +319,23 @@ export default function App() {
               {storageReady ? 'Saved on this phone' : 'Loading saved events...'}
             </Text>
           </View>
-          <Text style={styles.eventCount}>{events.length}</Text>
+          <View style={styles.sectionActions}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={isSyncing}
+              onPress={syncEvents}
+              style={({ pressed }) => [styles.syncButton, pressed && styles.buttonPressed]}
+            >
+              {isSyncing ? (
+                <ActivityIndicator color="#5963cd" size="small" />
+              ) : (
+                <Text style={styles.syncButtonText}>Sync</Text>
+              )}
+            </Pressable>
+            <Text style={styles.eventCount}>{events.length}</Text>
+          </View>
         </View>
+        {syncMessage ? <Text style={styles.syncMessage}>{syncMessage}</Text> : null}
 
         {events.length === 0 ? (
           <View style={styles.emptyCard}>
@@ -503,6 +539,31 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 12,
     marginTop: 30,
+  },
+  sectionActions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+  },
+  syncButton: {
+    alignItems: 'center',
+    backgroundColor: '#e4e7ff',
+    borderRadius: 10,
+    justifyContent: 'center',
+    marginRight: 8,
+    minHeight: 30,
+    minWidth: 52,
+    paddingHorizontal: 10,
+  },
+  syncButtonText: {
+    color: '#5963cd',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  syncMessage: {
+    color: '#68708c',
+    fontSize: 12,
+    marginBottom: 10,
+    marginTop: -4,
   },
   sectionTitle: {
     color: '#1b1e31',
