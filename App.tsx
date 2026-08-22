@@ -20,6 +20,12 @@ import {
 import { loadImpactEvents, saveImpactEvents } from './src/eventStorage';
 import { fetchRoadIssues, syncImpactEvents, type RoadIssue } from './src/api';
 import MapPanel from './src/MapPanel';
+import OnboardingScreen from './src/screens/OnboardingScreen';
+import TripHistoryScreen from './src/screens/TripHistoryScreen';
+import EventDetailScreen from './src/screens/EventDetailScreen';
+import SettingsScreen from './src/screens/SettingsScreen';
+import { loadSettings, type AppSettings, type LabeledImpactEvent, type Trip } from './src/tripStorage';
+import { type EventLabel } from './src/eventLabels';
 
 export type ImpactEvent = {
   id: string;
@@ -39,6 +45,13 @@ const DEMO_LOCATION = {
   longitude: 78.9629,
 };
 
+type Screen =
+  | 'home'
+  | 'history'
+  | 'event-detail'
+  | 'settings'
+  | 'onboarding';
+
 function formatSpeed(speedKmh: number | null): string {
   if (speedKmh === null) return 'Waiting for GPS';
   return `${Math.round(speedKmh)} km/h`;
@@ -48,11 +61,12 @@ function formatCoordinates(event: ImpactEvent): string {
   if (event.latitude === null || event.longitude === null) {
     return 'Location not available yet';
   }
-
   return `${event.latitude.toFixed(5)}, ${event.longitude.toFixed(5)}`;
 }
 
 export default function App() {
+  const [showOnboarding, setShowOnboarding] = useState(true);
+  const [currentScreen, setCurrentScreen] = useState<Screen>('home');
   const [isTracking, setIsTracking] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [permissionMessage, setPermissionMessage] = useState('');
@@ -67,9 +81,28 @@ export default function App() {
   const [sharedIssues, setSharedIssues] = useState<RoadIssue[]>([]);
   const [isRefreshingShared, setIsRefreshingShared] = useState(false);
 
+  // Labels for events (unclassified by default)
+  const [eventLabels, setEventLabels] = useState<Record<string, EventLabel>>({});
+
+  // Trip history
+  const [activeTrip, setActiveTrip] = useState<Trip | null>(null);
+  const [tripStartTime, setTripStartTime] = useState<number | null>(null);
+  const [currentTripName, setCurrentTripName] = useState('');
+
+  // Settings
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+
+  // Event detail
+  const [selectedEvent, setSelectedEvent] = useState<LabeledImpactEvent | null>(null);
+
   const latestLocation = useRef<Location.LocationObject | null>(null);
   const lastImpactAt = useRef(0);
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
+
+  // Load settings
+  useEffect(() => {
+    void loadSettings().then(setSettings);
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -162,6 +195,8 @@ export default function App() {
         setCurrentLocation(DEMO_LOCATION);
         setCurrentSpeed(32);
         setIsTracking(true);
+        setTripStartTime(Date.now());
+        setCurrentTripName(`Trip ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}`);
         return;
       }
 
@@ -191,6 +226,8 @@ export default function App() {
       );
 
       setIsTracking(true);
+      setTripStartTime(Date.now());
+      setCurrentTripName(`Trip ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}`);
     } catch {
       setPermissionMessage('We could not start location tracking on this phone.');
     } finally {
@@ -229,6 +266,8 @@ export default function App() {
     setIsTracking(true);
     setCurrentLocation(DEMO_LOCATION);
     setCurrentSpeed(32);
+    setTripStartTime(Date.now());
+    setCurrentTripName(`Demo trip ${new Date().toLocaleTimeString()}`);
     setEvents([
       {
         id: `demo-${Date.now()}-high`,
@@ -263,6 +302,7 @@ export default function App() {
 
   const clearDemoEvents = () => {
     setEvents([]);
+    setEventLabels({});
     setSharedIssues([]);
     setSyncMessage('Demo events cleared.');
   };
@@ -301,21 +341,111 @@ export default function App() {
     }
   };
 
+  // Build a Trip from current session
+  const buildActiveTrip = (): Trip | null => {
+    if (!tripStartTime) return null;
+    const now = Date.now();
+    const labeledEvents: LabeledImpactEvent[] = events.map((e) => ({
+      ...e,
+      label: eventLabels[e.id] ?? 'unclassified',
+    }));
+    return {
+      id: `trip-${tripStartTime}`,
+      name: currentTripName || `Trip ${new Date(tripStartTime).toLocaleTimeString()}`,
+      startedAt: new Date(tripStartTime).toISOString(),
+      endedAt: new Date(now).toISOString(),
+      events: labeledEvents,
+      startLatitude: events.length > 0 ? events[events.length - 1].latitude : currentLocation?.latitude ?? null,
+      startLongitude: events.length > 0 ? events[events.length - 1].longitude : currentLocation?.longitude ?? null,
+      endLatitude: events.length > 0 ? events[0].latitude : currentLocation?.latitude ?? null,
+      endLongitude: events.length > 0 ? events[0].longitude : currentLocation?.longitude ?? null,
+    };
+  };
+
+  // ── Tab bar ────────────────────────────────────────────
+  const tabBar = (
+    <View style={styles.tabBar}>
+      <TabButton
+        label="Monitor"
+        active={currentScreen === 'home'}
+        onPress={() => setCurrentScreen('home')}
+      />
+      <TabButton
+        label="History"
+        active={currentScreen === 'history'}
+        onPress={() => setCurrentScreen('history')}
+      />
+      <TabButton
+        label="Settings"
+        active={currentScreen === 'settings'}
+        onPress={() => setCurrentScreen('settings')}
+      />
+    </View>
+  );
+
+  // ── Onboarding ─────────────────────────────────────────
+  if (showOnboarding) {
+    return <OnboardingScreen onDone={() => setShowOnboarding(false)} />;
+  }
+
+  // ── Event detail ───────────────────────────────────────
+  if (currentScreen === 'event-detail' && selectedEvent) {
+    return (
+      <EventDetailScreen
+        event={selectedEvent}
+        onLabel={(label) => {
+          setEventLabels((prev) => ({ ...prev, [selectedEvent.id]: label }));
+          // Update the event in the list
+          setEvents((prev) =>
+            prev.map((e) =>
+              e.id === selectedEvent.id
+                ? { ...e, label }
+                : e,
+            ),
+          );
+          setCurrentScreen('home');
+        }}
+        onBack={() => setCurrentScreen('home')}
+      />
+    );
+  }
+
+  // ── Trip history ───────────────────────────────────────
+  if (currentScreen === 'history') {
+    return (
+      <TripHistoryScreen
+        currentTrip={buildActiveTrip()}
+        onSaveTrip={() => {
+          setTripStartTime(null);
+          setActiveTrip(null);
+        }}
+        onBack={() => setCurrentScreen('home')}
+      />
+    );
+  }
+
+  // ── Settings ───────────────────────────────────────────
+  if (currentScreen === 'settings') {
+    return <SettingsScreen onBack={() => setCurrentScreen('home')} />;
+  }
+
+  // ── Home / Monitor screen ──────────────────────────────
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.header}>
           <View>
-            <Text style={styles.eyebrow}>ROBOT NAVIGATION</Text>
-            <Text style={styles.title}>Road impact monitor</Text>
+            <Text style={styles.eyebrow}>ROAD MONITOR</Text>
+            <Text style={styles.title}>Impact detector</Text>
             <Text style={styles.subtitle}>
-              A first experiment using the sensors already inside your phone.
+              Detect and map possible road impacts using your phone&apos;s sensors.
             </Text>
           </View>
           <View style={[styles.statusDot, isTracking && styles.statusDotActive]} />
         </View>
 
+        {/* Trip status */}
         <View style={styles.heroCard}>
           <Text style={styles.cardLabel}>TRIP STATUS</Text>
           <Text style={styles.heroTitle}>
@@ -324,7 +454,7 @@ export default function App() {
           <Text style={styles.heroText}>
             {isTracking
               ? 'Keep the phone securely mounted. Possible road impacts will appear below.'
-              : 'Start a trip to read motion and location data. This first version keeps data on the phone.'}
+              : 'Start a trip to read motion and location data.'}
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -348,6 +478,7 @@ export default function App() {
           ) : null}
         </View>
 
+        {/* Metrics */}
         <View style={styles.metricsRow}>
           <View style={styles.metricCard}>
             <Text style={styles.metricLabel}>SPEED</Text>
@@ -363,6 +494,7 @@ export default function App() {
           </View>
         </View>
 
+        {/* Map */}
         <MapPanel
           events={events}
           sharedIssues={sharedIssues}
@@ -371,12 +503,13 @@ export default function App() {
           isRefreshing={isRefreshingShared}
         />
 
+        {/* PC Demo Controls */}
         {Platform.OS === 'web' ? (
           <View style={styles.demoCard}>
             <Text style={styles.cardLabel}>PC DEMO CONTROLS</Text>
             <Text style={styles.demoTitle}>Try the workflow without a phone</Text>
             <Text style={styles.demoText}>
-              These buttons create safe sample readings. They do not use your computer's real motion sensors.
+              These buttons create safe sample readings. They do not use your computer&apos;s real motion sensors.
             </Text>
             <View style={styles.demoButtons}>
               <Pressable
@@ -407,6 +540,7 @@ export default function App() {
           </View>
         ) : null}
 
+        {/* Events list */}
         <View style={styles.sectionHeader}>
           <View>
             <Text style={styles.sectionTitle}>Detected events</Text>
@@ -437,51 +571,132 @@ export default function App() {
             <Text style={styles.emptyIcon}>◌</Text>
             <Text style={styles.emptyTitle}>No possible impacts yet</Text>
             <Text style={styles.emptyText}>
-              When the motion signal crosses the starter threshold, the event will be listed here for review.
+              When the motion signal crosses the threshold, the event will be listed here for review.
             </Text>
           </View>
         ) : (
-          events.map((event) => (
-            <View key={event.id} style={styles.eventCard}>
-              <View style={styles.eventTopRow}>
-                <View>
-                  <Text style={styles.eventTitle}>Possible road impact</Text>
-                  <Text style={styles.eventTime}>
-                    {event.timestamp.toLocaleTimeString()}
+          events.map((event) => {
+            const label = eventLabels[event.id] ?? 'unclassified';
+            return (
+              <Pressable
+                key={event.id}
+                accessibilityRole="button"
+                onPress={() => {
+                  setSelectedEvent({ ...event, label });
+                  setCurrentScreen('event-detail');
+                }}
+                style={({ pressed }) => [
+                  styles.eventCard,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <View style={styles.eventTopRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventTitle}>Possible road impact</Text>
+                    <Text style={styles.eventTime}>
+                      {event.timestamp.toLocaleTimeString()}
+                    </Text>
+                  </View>
+                  <View style={[styles.severityBadge, styles[`severity${event.severity}`]]}>
+                    <Text style={styles.severityText}>{event.severity}</Text>
+                  </View>
+                </View>
+                <Text style={styles.eventDetail}>
+                  Signal {event.magnitude.toFixed(2)} g · {formatSpeed(event.speedKmh)}
+                </Text>
+                <Text style={styles.eventLocation}>{formatCoordinates(event)}</Text>
+                {label !== 'unclassified' ? (
+                  <Text style={styles.eventLabel}>
+                    {label.replace('_', ' ')}
                   </Text>
-                </View>
-                <View style={[styles.severityBadge, styles[`severity${event.severity}`]]}>
-                  <Text style={styles.severityText}>{event.severity}</Text>
-                </View>
-              </View>
-              <Text style={styles.eventDetail}>
-                Signal {event.magnitude.toFixed(2)} g · {formatSpeed(event.speedKmh)}
-              </Text>
-              <Text style={styles.eventLocation}>{formatCoordinates(event)}</Text>
-            </View>
-          ))
+                ) : (
+                  <Text style={styles.eventLabelHint}>Tap to classify →</Text>
+                )}
+              </Pressable>
+            );
+          })
         )}
 
+        {/* Trip summary when tracking */}
+        {isTracking && events.length > 0 ? (
+          <View style={styles.summaryCard}>
+            <Text style={styles.cardLabel}>CURRENT TRIP SUMMARY</Text>
+            <View style={styles.summaryRow}>
+              <View style={styles.summaryItem}>
+                <Text style={styles.summaryNumber}>{events.length}</Text>
+                <Text style={styles.summaryLabel}>Events</Text>
+              </View>
+              <View style={styles.summaryItem}>
+                <Text style={styles.summaryNumber}>
+                  {events.filter((e) => e.severity === 'High').length}
+                </Text>
+                <Text style={styles.summaryLabel}>High</Text>
+              </View>
+              <View style={styles.summaryItem}>
+                <Text style={styles.summaryNumber}>
+                  {events.filter((e) => e.severity === 'Medium').length}
+                </Text>
+                <Text style={styles.summaryLabel}>Medium</Text>
+              </View>
+              <View style={styles.summaryItem}>
+                <Text style={styles.summaryNumber}>
+                  {events.filter((e) => e.severity === 'Low').length}
+                </Text>
+                <Text style={styles.summaryLabel}>Low</Text>
+              </View>
+            </View>
+            <Text style={styles.summaryHint}>
+              Stop the trip and save it from the History tab.
+            </Text>
+          </View>
+        ) : null}
+
         <View style={styles.nextCard}>
-          <Text style={styles.cardLabel}>COMING NEXT</Text>
+          <Text style={styles.cardLabel}>NEXT STEPS</Text>
           <Text style={styles.nextTitle}>Real-world calibration</Text>
           <Text style={styles.nextText}>
-            The next step is to compare these sample events with real phone readings and tune the detector for different vehicles and roads.
+            1. Mount your phone securely in a vehicle.
+            {'\n'}2. Drive a known route with a passenger.
+            {'\n'}3. After the trip, label each event.
+            {'\n'}4. Export the data for analysis.
           </Text>
         </View>
       </ScrollView>
+      {tabBar}
     </SafeAreaView>
+  );
+}
+
+function TabButton({
+  label,
+  active,
+  onPress,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.tabBtn, active && styles.tabBtnActive, pressed && styles.buttonPressed]}
+    >
+      <Text style={[styles.tabBtnText, active && styles.tabBtnTextActive]}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: {
-    flex: 1,
     backgroundColor: '#f7f8fc',
+    flex: 1,
   },
   container: {
     padding: 22,
-    paddingBottom: 44,
+    paddingBottom: 100,
   },
   header: {
     flexDirection: 'row',
@@ -782,6 +997,56 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 6,
   },
+  eventLabel: {
+    color: '#5963cd',
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 8,
+    textTransform: 'capitalize',
+  },
+  eventLabelHint: {
+    color: '#c8cbd8',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 8,
+    fontStyle: 'italic',
+  },
+  summaryCard: {
+    backgroundColor: '#ffffff',
+    borderColor: '#e8eaf2',
+    borderRadius: 20,
+    borderWidth: 1,
+    marginTop: 16,
+    padding: 20,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    marginTop: 14,
+    gap: 10,
+  },
+  summaryItem: {
+    alignItems: 'center',
+    backgroundColor: '#f7f8fc',
+    borderRadius: 12,
+    flex: 1,
+    padding: 10,
+  },
+  summaryNumber: {
+    color: '#252942',
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  summaryLabel: {
+    color: '#888da0',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  summaryHint: {
+    color: '#888da0',
+    fontSize: 12,
+    marginTop: 12,
+  },
   nextCard: {
     backgroundColor: '#eef0ff',
     borderRadius: 20,
@@ -797,7 +1062,38 @@ const styles = StyleSheet.create({
   nextText: {
     color: '#60678e',
     fontSize: 14,
-    lineHeight: 20,
+    lineHeight: 22,
     marginTop: 6,
+  },
+  // ── Tab bar ──────────────────────────────────────────
+  tabBar: {
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+    borderTopColor: '#e8eaf2',
+    borderTopWidth: 1,
+    bottom: 0,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    left: 0,
+    paddingVertical: 10,
+    position: 'absolute',
+    right: 0,
+  },
+  tabBtn: {
+    alignItems: 'center',
+    borderRadius: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+  },
+  tabBtnActive: {
+    backgroundColor: '#eef0ff',
+  },
+  tabBtnText: {
+    color: '#888da0',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  tabBtnTextActive: {
+    color: '#5963cd',
   },
 });
