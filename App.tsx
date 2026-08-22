@@ -17,6 +17,7 @@ import {
   type ImpactSeverity,
 } from './src/impactDetector';
 import { loadImpactEvents, saveImpactEvents } from './src/eventStorage';
+import MapView, { Marker, type Region } from 'react-native-maps';
 
 export type ImpactEvent = {
   id: string;
@@ -31,6 +32,12 @@ export type ImpactEvent = {
 export type { ImpactSeverity } from './src/impactDetector';
 
 const LOCATION_INTERVAL_MS = 1000;
+const DEFAULT_REGION: Region = {
+  latitude: 20,
+  longitude: 0,
+  latitudeDelta: 80,
+  longitudeDelta: 80,
+};
 
 function formatSpeed(speedKmh: number | null): string {
   if (speedKmh === null) return 'Waiting for GPS';
@@ -54,6 +61,7 @@ export default function App() {
   const [currentSpeed, setCurrentSpeed] = useState<number | null>(null);
   const [events, setEvents] = useState<ImpactEvent[]>([]);
   const [storageReady, setStorageReady] = useState(false);
+  const [mapRegion, setMapRegion] = useState<Region>(DEFAULT_REGION);
 
   const latestLocation = useRef<Location.LocationObject | null>(null);
   const lastImpactAt = useRef(0);
@@ -164,6 +172,16 @@ export default function App() {
           latestLocation.current = location;
           const speed = location.coords.speed;
           setCurrentSpeed(speed === null ? null : Math.max(0, speed * 3.6));
+          setMapRegion((previousRegion) =>
+            previousRegion === DEFAULT_REGION
+              ? {
+                  latitude: location.coords.latitude,
+                  longitude: location.coords.longitude,
+                  latitudeDelta: 0.03,
+                  longitudeDelta: 0.03,
+                }
+              : previousRegion,
+          );
         },
       );
 
@@ -242,6 +260,35 @@ export default function App() {
             <Text style={styles.metricLabel}>ROTATION</Text>
             <Text style={styles.metricValue}>{lastRotation.toFixed(2)}</Text>
           </View>
+        </View>
+
+        <View style={styles.mapCard}>
+          <View style={styles.mapHeader}>
+            <View>
+              <Text style={styles.cardLabel}>ROAD MAP</Text>
+              <Text style={styles.mapTitle}>Possible impact locations</Text>
+            </View>
+            <Text style={styles.mapHint}>{events.length} reports</Text>
+          </View>
+          <MapView style={styles.map} initialRegion={DEFAULT_REGION} region={mapRegion}>
+            {events.map((event) =>
+              event.latitude !== null && event.longitude !== null ? (
+                <Marker
+                  key={event.id}
+                  coordinate={{ latitude: event.latitude, longitude: event.longitude }}
+                  pinColor={
+                    event.severity === 'High'
+                      ? '#d45b67'
+                      : event.severity === 'Medium'
+                        ? '#e1a52e'
+                        : '#6570e8'
+                  }
+                  title="Possible road impact"
+                  description={`${event.severity} · ${formatSpeed(event.speedKmh)}`}
+                />
+              ) : null,
+            )}
+          </MapView>
         </View>
 
         <View style={styles.sectionHeader}>
@@ -420,6 +467,35 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     marginTop: 10,
+  },
+  mapCard: {
+    backgroundColor: '#ffffff',
+    borderColor: '#e8eaf2',
+    borderRadius: 20,
+    borderWidth: 1,
+    marginTop: 24,
+    overflow: 'hidden',
+  },
+  mapHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    padding: 16,
+  },
+  mapTitle: {
+    color: '#252942',
+    fontSize: 16,
+    fontWeight: '800',
+    marginTop: 6,
+  },
+  mapHint: {
+    color: '#777c90',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  map: {
+    height: 250,
+    width: '100%',
   },
   sectionHeader: {
     alignItems: 'center',
