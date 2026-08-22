@@ -23,4 +23,4 @@ When testing on a physical phone, set `EXPO_PUBLIC_API_URL` to the computer's lo
 EXPO_PUBLIC_API_URL=http://192.168.1.20:8787
 ```
 
-The file `server/data/events.json` is only a development data store. Authentication, a real database, rate limiting, and privacy controls are required before deployment.
+The file `server/data/events.json` is only a development data store. Authentication, a real database, rate limiting, and privacy controls are required before deployment. For a standalone build, use HTTPS for the API; this local HTTP server is intended for development testing only.

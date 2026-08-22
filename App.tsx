@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -18,7 +19,7 @@ import {
 } from './src/impactDetector';
 import { loadImpactEvents, saveImpactEvents } from './src/eventStorage';
 import { fetchRoadIssues, syncImpactEvents, type RoadIssue } from './src/api';
-import MapView, { Marker, type Region } from 'react-native-maps';
+import MapView, { Marker, UrlTile, type Region } from 'react-native-maps';
 
 export type ImpactEvent = {
   id: string;
@@ -320,7 +321,17 @@ export default function App() {
               )}
             </Pressable>
           </View>
-          <MapView style={styles.map} initialRegion={DEFAULT_REGION} region={mapRegion}>
+          <MapView
+            style={styles.map}
+            initialRegion={DEFAULT_REGION}
+            region={mapRegion}
+            mapType={Platform.OS === 'android' ? 'none' : 'standard'}
+          >
+            <UrlTile
+              urlTemplate="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+              maximumZ={19}
+              tileSize={256}
+            />
             {events.map((event) =>
               event.latitude !== null && event.longitude !== null ? (
                 <Marker
@@ -348,6 +359,7 @@ export default function App() {
               />
             ))}
           </MapView>
+          <Text style={styles.mapAttribution}>© OpenStreetMap contributors</Text>
         </View>
 
         <View style={styles.sectionHeader}>
@@ -579,6 +591,12 @@ const styles = StyleSheet.create({
   map: {
     height: 250,
     width: '100%',
+  },
+  mapAttribution: {
+    color: '#777c90',
+    fontSize: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   sectionHeader: {
     alignItems: 'center',

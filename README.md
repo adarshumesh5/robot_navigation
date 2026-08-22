@@ -112,9 +112,39 @@ npm start          # Start the mobile app development server
 npm run server     # Start the local development API
 ```
 
-## Map notes
+## Free map provider
 
-The mobile app displays custom event markers on top of a map. It does not modify Google Maps' official road data. Android production builds may require a map-provider API key; that configuration has intentionally not been added to this early prototype.
+The app does **not** use Google Maps for its map tiles. It uses OpenStreetMap tiles through `react-native-maps`, with visible attribution in the app.
+
+This avoids a Google Maps API key and billing account for basic testing. OpenStreetMap data is open and free to use with attribution, but the public tile server has usage limits and is not intended to be the permanent backend for a large production app. If this grows beyond a small pilot, use a hosted OSM-based provider or host tiles responsibly.
+
+The map is our own app layer; detected road issues are not added to Google Maps or OpenStreetMap's official database.
+
+## Build an installable Android APK
+
+Expo Go is the fastest way to test during development. To create an actual installable APK, the project includes an EAS preview profile:
+
+1. Create a free Expo account at [expo.dev](https://expo.dev/).
+2. Log in from the project directory:
+
+   ```bash
+   npx eas-cli login
+   ```
+
+3. Start the Android APK build:
+
+   ```bash
+   npm run build:android:preview
+   ```
+
+4. EAS will display a build page and later an APK download link.
+5. Download the APK on an Android phone and open it.
+6. If Android asks, allow installation from that browser or file manager.
+7. Open the app, allow location access, and start a trip.
+
+The preview profile creates an APK for testing, not a Play Store release. EAS Build requires an Expo account and may have free-plan limits. No Google Maps billing account is needed with the current OpenStreetMap setup.
+
+For a completely local Android build, Android Studio, the Android SDK, Gradle, and a configured device are required; that route is more complicated than the EAS preview build.
 
 ## Git branch workflow
 
@@ -143,4 +173,5 @@ This prototype needs additional work before public distribution:
 - stronger pothole classification and road-segment matching,
 - testing across phone models, vehicles, and road types,
 - administrator dashboard and authority reporting workflow,
-- signed Android and iOS builds.
+- signed Android and iOS builds,
+- a production map-tile provider or responsibly hosted OpenStreetMap tiles.
