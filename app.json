@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Robot Navigation",
+    "slug": "robot-navigation",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "robotnavigation",
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Robot Navigation uses your location during a trip to place possible road issues on the map."
+      }
+    },
+    "android": {
+      "package": "com.robotnavigation.app",
+      "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Robot Navigation uses your location during a trip to place possible road issues on the map."
+        }
+      ]
+    ]
+  }
+}

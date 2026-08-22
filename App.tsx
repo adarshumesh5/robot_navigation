@@ -1,0 +1,518 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import * as Location from 'expo-location';
+import { Accelerometer, Gyroscope } from 'expo-sensors';
+
+type ImpactSeverity = 'Low' | 'Medium' | 'High';
+
+type ImpactEvent = {
+  id: string;
+  timestamp: Date;
+  magnitude: number;
+  severity: ImpactSeverity;
+  speedKmh: number | null;
+  latitude: number | null;
+  longitude: number | null;
+};
+
+const SENSOR_INTERVAL_MS = 100;
+const LOCATION_INTERVAL_MS = 1000;
+const IMPACT_THRESHOLD_G = 0.55;
+const IMPACT_COOLDOWN_MS = 2500;
+
+function getSeverity(magnitude: number): ImpactSeverity {
+  if (magnitude >= 1.1) return 'High';
+  if (magnitude >= 0.8) return 'Medium';
+  return 'Low';
+}
+
+function formatSpeed(speedKmh: number | null): string {
+  if (speedKmh === null) return 'Waiting for GPS';
+  return `${Math.round(speedKmh)} km/h`;
+}
+
+function formatCoordinates(event: ImpactEvent): string {
+  if (event.latitude === null || event.longitude === null) {
+    return 'Location not available yet';
+  }
+
+  return `${event.latitude.toFixed(5)}, ${event.longitude.toFixed(5)}`;
+}
+
+export default function App() {
+  const [isTracking, setIsTracking] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const [permissionMessage, setPermissionMessage] = useState('');
+  const [lastMotion, setLastMotion] = useState(0);
+  const [lastRotation, setLastRotation] = useState(0);
+  const [currentSpeed, setCurrentSpeed] = useState<number | null>(null);
+  const [events, setEvents] = useState<ImpactEvent[]>([]);
+
+  const latestLocation = useRef<Location.LocationObject | null>(null);
+  const lastImpactAt = useRef(0);
+  const locationSubscription = useRef<Location.LocationSubscription | null>(null);
+
+  useEffect(() => {
+    if (!isTracking) return undefined;
+
+    Accelerometer.setUpdateInterval(SENSOR_INTERVAL_MS);
+    Gyroscope.setUpdateInterval(SENSOR_INTERVAL_MS);
+
+    const accelerometerSubscription = Accelerometer.addListener(({ x, y, z }) => {
+      // Expo reports acceleration in g. The magnitude at rest is approximately 1g.
+      const totalAcceleration = Math.sqrt(x * x + y * y + z * z);
+      const motionChange = Math.abs(totalAcceleration - 1);
+      setLastMotion(motionChange);
+
+      const now = Date.now();
+      if (
+        motionChange < IMPACT_THRESHOLD_G ||
+        now - lastImpactAt.current < IMPACT_COOLDOWN_MS
+      ) {
+        return;
+      }
+
+      lastImpactAt.current = now;
+      const location = latestLocation.current;
+      const speedKmh = location?.coords.speed
+        ? Math.max(0, location.coords.speed * 3.6)
+        : null;
+
+      const impactEvent: ImpactEvent = {
+        id: `${now}`,
+        timestamp: new Date(now),
+        magnitude: motionChange,
+        severity: getSeverity(motionChange),
+        speedKmh,
+        latitude: location?.coords.latitude ?? null,
+        longitude: location?.coords.longitude ?? null,
+      };
+
+      setEvents((currentEvents) => [impactEvent, ...currentEvents].slice(0, 20));
+    });
+
+    const gyroscopeSubscription = Gyroscope.addListener(({ x, y, z }) => {
+      const rotation = Math.sqrt(x * x + y * y + z * z);
+      setLastRotation(rotation);
+    });
+
+    return () => {
+      accelerometerSubscription.remove();
+      gyroscopeSubscription.remove();
+    };
+  }, [isTracking]);
+
+  useEffect(() => {
+    return () => {
+      locationSubscription.current?.remove();
+    };
+  }, []);
+
+  const startTrip = async () => {
+    if (isTracking || isStarting) return;
+
+    setIsStarting(true);
+    setPermissionMessage('');
+
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== 'granted') {
+        setPermissionMessage(
+          'Location permission is needed to place possible impacts on a map.',
+        );
+        return;
+      }
+
+      locationSubscription.current = await Location.watchPositionAsync(
+        {
+          accuracy: Location.Accuracy.Balanced,
+          timeInterval: LOCATION_INTERVAL_MS,
+          distanceInterval: 5,
+        },
+        (location) => {
+          latestLocation.current = location;
+          const speed = location.coords.speed;
+          setCurrentSpeed(speed === null ? null : Math.max(0, speed * 3.6));
+        },
+      );
+
+      setIsTracking(true);
+    } catch {
+      setPermissionMessage('We could not start location tracking on this phone.');
+    } finally {
+      setIsStarting(false);
+    }
+  };
+
+  const stopTrip = () => {
+    locationSubscription.current?.remove();
+    locationSubscription.current = null;
+    setIsTracking(false);
+    setCurrentSpeed(null);
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <StatusBar barStyle="dark-content" />
+      <ScrollView contentContainerStyle={styles.container}>
+        <View style={styles.header}>
+          <View>
+            <Text style={styles.eyebrow}>ROBOT NAVIGATION</Text>
+            <Text style={styles.title}>Road impact monitor</Text>
+            <Text style={styles.subtitle}>
+              A first experiment using the sensors already inside your phone.
+            </Text>
+          </View>
+          <View style={[styles.statusDot, isTracking && styles.statusDotActive]} />
+        </View>
+
+        <View style={styles.heroCard}>
+          <Text style={styles.cardLabel}>TRIP STATUS</Text>
+          <Text style={styles.heroTitle}>
+            {isTracking ? 'Sensors are active' : 'Ready for a trip'}
+          </Text>
+          <Text style={styles.heroText}>
+            {isTracking
+              ? 'Keep the phone securely mounted. Possible road impacts will appear below.'
+              : 'Start a trip to read motion and location data. This first version keeps data on the phone.'}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={isTracking ? stopTrip : startTrip}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              isTracking && styles.stopButton,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            {isStarting ? (
+              <ActivityIndicator color="#ffffff" />
+            ) : (
+              <Text style={styles.primaryButtonText}>
+                {isTracking ? 'Stop trip' : 'Start trip'}
+              </Text>
+            )}
+          </Pressable>
+          {permissionMessage ? (
+            <Text style={styles.permissionMessage}>{permissionMessage}</Text>
+          ) : null}
+        </View>
+
+        <View style={styles.metricsRow}>
+          <View style={styles.metricCard}>
+            <Text style={styles.metricLabel}>SPEED</Text>
+            <Text style={styles.metricValue}>{formatSpeed(currentSpeed)}</Text>
+          </View>
+          <View style={styles.metricCard}>
+            <Text style={styles.metricLabel}>MOTION</Text>
+            <Text style={styles.metricValue}>{lastMotion.toFixed(2)} g</Text>
+          </View>
+          <View style={styles.metricCard}>
+            <Text style={styles.metricLabel}>ROTATION</Text>
+            <Text style={styles.metricValue}>{lastRotation.toFixed(2)}</Text>
+          </View>
+        </View>
+
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Detected events</Text>
+          <Text style={styles.eventCount}>{events.length}</Text>
+        </View>
+
+        {events.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyIcon}>◌</Text>
+            <Text style={styles.emptyTitle}>No possible impacts yet</Text>
+            <Text style={styles.emptyText}>
+              When the motion signal crosses the starter threshold, the event will be listed here for review.
+            </Text>
+          </View>
+        ) : (
+          events.map((event) => (
+            <View key={event.id} style={styles.eventCard}>
+              <View style={styles.eventTopRow}>
+                <View>
+                  <Text style={styles.eventTitle}>Possible road impact</Text>
+                  <Text style={styles.eventTime}>
+                    {event.timestamp.toLocaleTimeString()}
+                  </Text>
+                </View>
+                <View style={[styles.severityBadge, styles[`severity${event.severity}`]]}>
+                  <Text style={styles.severityText}>{event.severity}</Text>
+                </View>
+              </View>
+              <Text style={styles.eventDetail}>
+                Signal {event.magnitude.toFixed(2)} g · {formatSpeed(event.speedKmh)}
+              </Text>
+              <Text style={styles.eventLocation}>{formatCoordinates(event)}</Text>
+            </View>
+          ))
+        )}
+
+        <View style={styles.nextCard}>
+          <Text style={styles.cardLabel}>COMING NEXT</Text>
+          <Text style={styles.nextTitle}>Map and shared reports</Text>
+          <Text style={styles.nextText}>
+            The next step will save confirmed events and show repeated reports on a shared road map.
+          </Text>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#f7f8fc',
+  },
+  container: {
+    padding: 22,
+    paddingBottom: 44,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: 24,
+  },
+  eyebrow: {
+    color: '#6570d8',
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    marginBottom: 8,
+  },
+  title: {
+    color: '#171a2b',
+    fontSize: 30,
+    fontWeight: '800',
+    letterSpacing: -0.8,
+  },
+  subtitle: {
+    color: '#6f7487',
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 8,
+    maxWidth: 310,
+  },
+  statusDot: {
+    backgroundColor: '#c8cbd8',
+    borderRadius: 12,
+    height: 14,
+    marginTop: 8,
+    width: 14,
+  },
+  statusDotActive: {
+    backgroundColor: '#39b982',
+  },
+  heroCard: {
+    backgroundColor: '#20264d',
+    borderRadius: 24,
+    padding: 22,
+    shadowColor: '#20264d',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.18,
+    shadowRadius: 20,
+    elevation: 5,
+  },
+  cardLabel: {
+    color: '#9fa8f5',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+  },
+  heroTitle: {
+    color: '#ffffff',
+    fontSize: 24,
+    fontWeight: '800',
+    marginTop: 10,
+  },
+  heroText: {
+    color: '#c7cbe2',
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 8,
+  },
+  primaryButton: {
+    alignItems: 'center',
+    backgroundColor: '#6570e8',
+    borderRadius: 14,
+    justifyContent: 'center',
+    marginTop: 20,
+    minHeight: 52,
+  },
+  stopButton: {
+    backgroundColor: '#d45b67',
+  },
+  buttonPressed: {
+    opacity: 0.82,
+  },
+  primaryButtonText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  permissionMessage: {
+    color: '#ffd6d8',
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 12,
+  },
+  metricsRow: {
+    flexDirection: 'row',
+    marginHorizontal: -5,
+    marginTop: 14,
+  },
+  metricCard: {
+    backgroundColor: '#ffffff',
+    borderColor: '#e8eaf2',
+    borderRadius: 16,
+    borderWidth: 1,
+    flex: 1,
+    marginHorizontal: 5,
+    minHeight: 82,
+    padding: 12,
+  },
+  metricLabel: {
+    color: '#858a9d',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  metricValue: {
+    color: '#252942',
+    fontSize: 15,
+    fontWeight: '800',
+    marginTop: 10,
+  },
+  sectionHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    marginTop: 30,
+  },
+  sectionTitle: {
+    color: '#1b1e31',
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  eventCount: {
+    alignItems: 'center',
+    backgroundColor: '#e4e7ff',
+    borderRadius: 12,
+    color: '#5963cd',
+    fontSize: 13,
+    fontWeight: '800',
+    minWidth: 28,
+    overflow: 'hidden',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    textAlign: 'center',
+  },
+  emptyCard: {
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+    borderColor: '#e8eaf2',
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 26,
+  },
+  emptyIcon: {
+    color: '#6570e8',
+    fontSize: 42,
+    fontWeight: '300',
+  },
+  emptyTitle: {
+    color: '#252942',
+    fontSize: 16,
+    fontWeight: '800',
+    marginTop: 8,
+  },
+  emptyText: {
+    color: '#777c90',
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 7,
+    textAlign: 'center',
+  },
+  eventCard: {
+    backgroundColor: '#ffffff',
+    borderColor: '#e8eaf2',
+    borderRadius: 18,
+    borderWidth: 1,
+    marginBottom: 10,
+    padding: 16,
+  },
+  eventTopRow: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  eventTitle: {
+    color: '#252942',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  eventTime: {
+    color: '#888da0',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  severityBadge: {
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  severityLow: {
+    backgroundColor: '#e8f7ef',
+  },
+  severityMedium: {
+    backgroundColor: '#fff2d7',
+  },
+  severityHigh: {
+    backgroundColor: '#ffe2e4',
+  },
+  severityText: {
+    color: '#4d5368',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  eventDetail: {
+    color: '#565c72',
+    fontSize: 13,
+    marginTop: 14,
+  },
+  eventLocation: {
+    color: '#858a9d',
+    fontSize: 12,
+    marginTop: 6,
+  },
+  nextCard: {
+    backgroundColor: '#eef0ff',
+    borderRadius: 20,
+    marginTop: 20,
+    padding: 20,
+  },
+  nextTitle: {
+    color: '#272d6b',
+    fontSize: 17,
+    fontWeight: '800',
+    marginTop: 8,
+  },
+  nextText: {
+    color: '#60678e',
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 6,
+  },
+});
