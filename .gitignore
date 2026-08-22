@@ -11,3 +11,4 @@ web-build/
 .env.*
 .DS_Store
 npm-debug.log*
+server/data/events.json
