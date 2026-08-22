@@ -16,6 +16,7 @@ import {
   SENSOR_INTERVAL_MS,
   type ImpactSeverity,
 } from './src/impactDetector';
+import { loadImpactEvents, saveImpactEvents } from './src/eventStorage';
 
 export type ImpactEvent = {
   id: string;
@@ -52,10 +53,34 @@ export default function App() {
   const [lastRotation, setLastRotation] = useState(0);
   const [currentSpeed, setCurrentSpeed] = useState<number | null>(null);
   const [events, setEvents] = useState<ImpactEvent[]>([]);
+  const [storageReady, setStorageReady] = useState(false);
 
   const latestLocation = useRef<Location.LocationObject | null>(null);
   const lastImpactAt = useRef(0);
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    loadImpactEvents()
+      .then((savedEvents) => {
+        if (!isMounted) return;
+        setEvents(savedEvents);
+        setStorageReady(true);
+      })
+      .catch(() => {
+        if (isMounted) setStorageReady(true);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!storageReady) return;
+    void saveImpactEvents(events);
+  }, [events, storageReady]);
 
   useEffect(() => {
     if (!isTracking) return undefined;
@@ -220,7 +245,12 @@ export default function App() {
         </View>
 
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Detected events</Text>
+          <View>
+            <Text style={styles.sectionTitle}>Detected events</Text>
+            <Text style={styles.storageHint}>
+              {storageReady ? 'Saved on this phone' : 'Loading saved events...'}
+            </Text>
+          </View>
           <Text style={styles.eventCount}>{events.length}</Text>
         </View>
 
@@ -402,6 +432,11 @@ const styles = StyleSheet.create({
     color: '#1b1e31',
     fontSize: 20,
     fontWeight: '800',
+  },
+  storageHint: {
+    color: '#8b90a2',
+    fontSize: 12,
+    marginTop: 4,
   },
   eventCount: {
     alignItems: 'center',
