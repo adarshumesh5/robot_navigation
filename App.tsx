@@ -11,10 +11,13 @@ import {
 } from 'react-native';
 import * as Location from 'expo-location';
 import { Accelerometer, Gyroscope } from 'expo-sensors';
+import {
+  detectPossibleImpact,
+  SENSOR_INTERVAL_MS,
+  type ImpactSeverity,
+} from './src/impactDetector';
 
-type ImpactSeverity = 'Low' | 'Medium' | 'High';
-
-type ImpactEvent = {
+export type ImpactEvent = {
   id: string;
   timestamp: Date;
   magnitude: number;
@@ -24,16 +27,9 @@ type ImpactEvent = {
   longitude: number | null;
 };
 
-const SENSOR_INTERVAL_MS = 100;
-const LOCATION_INTERVAL_MS = 1000;
-const IMPACT_THRESHOLD_G = 0.55;
-const IMPACT_COOLDOWN_MS = 2500;
+export type { ImpactSeverity } from './src/impactDetector';
 
-function getSeverity(magnitude: number): ImpactSeverity {
-  if (magnitude >= 1.1) return 'High';
-  if (magnitude >= 0.8) return 'Medium';
-  return 'Low';
-}
+const LOCATION_INTERVAL_MS = 1000;
 
 function formatSpeed(speedKmh: number | null): string {
   if (speedKmh === null) return 'Waiting for GPS';
@@ -68,30 +64,31 @@ export default function App() {
     Gyroscope.setUpdateInterval(SENSOR_INTERVAL_MS);
 
     const accelerometerSubscription = Accelerometer.addListener(({ x, y, z }) => {
-      // Expo reports acceleration in g. The magnitude at rest is approximately 1g.
-      const totalAcceleration = Math.sqrt(x * x + y * y + z * z);
-      const motionChange = Math.abs(totalAcceleration - 1);
-      setLastMotion(motionChange);
-
-      const now = Date.now();
-      if (
-        motionChange < IMPACT_THRESHOLD_G ||
-        now - lastImpactAt.current < IMPACT_COOLDOWN_MS
-      ) {
-        return;
-      }
-
-      lastImpactAt.current = now;
       const location = latestLocation.current;
       const speedKmh = location?.coords.speed
         ? Math.max(0, location.coords.speed * 3.6)
         : null;
+      const now = Date.now();
+      const motionChange = Math.abs(Math.sqrt(x * x + y * y + z * z) - 1);
+      setLastMotion(motionChange);
+
+      const detection = detectPossibleImpact({
+        x,
+        y,
+        z,
+        speedKmh,
+        now,
+        lastImpactAt: lastImpactAt.current,
+      });
+      if (!detection) return;
+
+      lastImpactAt.current = now;
 
       const impactEvent: ImpactEvent = {
         id: `${now}`,
         timestamp: new Date(now),
-        magnitude: motionChange,
-        severity: getSeverity(motionChange),
+        magnitude: detection.magnitude,
+        severity: detection.severity,
         speedKmh,
         latitude: location?.coords.latitude ?? null,
         longitude: location?.coords.longitude ?? null,

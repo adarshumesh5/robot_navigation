@@ -7,7 +7,8 @@ A cross-platform mobile proof of concept for detecting possible potholes from ph
 - Start and stop a trip manually.
 - Read the phone accelerometer and gyroscope while the trip is active.
 - Read foreground GPS location and speed.
-- Flag large motion changes as possible road impacts.
+- Flag large motion changes as possible road impacts while the vehicle is moving.
+- Ignore stationary movement and apply a short cooldown between detections.
 - Keep detected events visible in the app for review.
 
 This is an early experiment, not a certified pothole detector. The first goal is to collect real sensor data and learn which signals are useful.
