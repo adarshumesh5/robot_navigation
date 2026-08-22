@@ -76,6 +76,7 @@ export default function App() {
   const [events, setEvents] = useState<ImpactEvent[]>([]);
   const [storageReady, setStorageReady] = useState(false);
   const [currentLocation, setCurrentLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [routePoints, setRoutePoints] = useState<{ latitude: number; longitude: number }[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState('');
   const [sharedIssues, setSharedIssues] = useState<RoadIssue[]>([]);
@@ -194,6 +195,7 @@ export default function App() {
       if (Platform.OS === 'web') {
         setCurrentLocation(DEMO_LOCATION);
         setCurrentSpeed(32);
+        setRoutePoints([DEMO_LOCATION]);
         setIsTracking(true);
         setTripStartTime(Date.now());
         setCurrentTripName(`Trip ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}`);
@@ -218,9 +220,20 @@ export default function App() {
           latestLocation.current = location;
           const speed = location.coords.speed;
           setCurrentSpeed(speed === null ? null : Math.max(0, speed * 3.6));
-          setCurrentLocation({
+          const coord = {
             latitude: location.coords.latitude,
             longitude: location.coords.longitude,
+          };
+          setCurrentLocation(coord);
+          setRoutePoints((prev) => {
+            // Only add if moved at least ~3 meters
+            if (prev.length > 0) {
+              const last = prev[prev.length - 1];
+              const dx = coord.latitude - last.latitude;
+              const dy = coord.longitude - last.longitude;
+              if (dx * dx + dy * dy < 0.0000001) return prev;
+            }
+            return [...prev, coord];
           });
         },
       );
@@ -304,6 +317,7 @@ export default function App() {
     setEvents([]);
     setEventLabels({});
     setSharedIssues([]);
+    setRoutePoints([]);
     setSyncMessage('Demo events cleared.');
   };
 
@@ -499,6 +513,7 @@ export default function App() {
           events={events}
           sharedIssues={sharedIssues}
           currentLocation={currentLocation}
+          routePoints={routePoints}
           onRefresh={refreshSharedReports}
           isRefreshing={isRefreshingShared}
         />

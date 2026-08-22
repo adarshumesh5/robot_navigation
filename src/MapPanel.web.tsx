@@ -13,18 +13,21 @@ export default function MapPanel({
   events,
   sharedIssues,
   currentLocation,
+  routePoints,
   onRefresh,
   isRefreshing,
 }: MapPanelProps) {
   const mapRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<LeafletMap | null>(null);
   const markersRef = useRef<unknown[]>([]);
+  const trailRef = useRef<unknown>(null);
+  const followRef = useRef(true);
 
+  // Initialize Leaflet map
   useEffect(() => {
     if (!mapRef.current || mapInstanceRef.current) return;
 
     const init = async () => {
-      // Inject leaflet CSS via DOM
       if (typeof document !== 'undefined' && !document.getElementById('leaflet-css')) {
         const link = document.createElement('link');
         link.id = 'leaflet-css';
@@ -39,7 +42,7 @@ export default function MapPanel({
         center: currentLocation
           ? [currentLocation.latitude, currentLocation.longitude]
           : [20.5937, 78.9629],
-        zoom: 13,
+        zoom: 16,
         zoomControl: true,
       });
 
@@ -63,9 +66,16 @@ export default function MapPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Update markers when events or shared issues change
+  // Pan map to follow current location
   useEffect(() => {
-    const updateMarkers = async () => {
+    const map = mapInstanceRef.current;
+    if (!map || !currentLocation || !followRef.current) return;
+    map.setView([currentLocation.latitude, currentLocation.longitude], 16);
+  }, [currentLocation]);
+
+  // Update markers and trail
+  useEffect(() => {
+    const updateMap = async () => {
       const map: LeafletMap = mapInstanceRef.current;
       if (!map) return;
 
@@ -75,8 +85,7 @@ export default function MapPanel({
       markersRef.current.forEach((m) => map.removeLayer(m));
       markersRef.current = [];
 
-      const allPoints: { lat: number; lng: number }[] = [];
-
+      // Event markers
       events.forEach((event) => {
         if (event.latitude === null || event.longitude === null) return;
         const color =
@@ -101,9 +110,9 @@ export default function MapPanel({
           )
           .addTo(map);
         markersRef.current.push(marker);
-        allPoints.push({ lat: event.latitude, lng: event.longitude });
       });
 
+      // Shared issue markers
       sharedIssues.forEach((issue) => {
         const color = issue.severity === 'High' ? '#a72e3e' : '#3d52bd';
         const icon = L.divIcon({
@@ -124,7 +133,6 @@ export default function MapPanel({
           )
           .addTo(map);
         markersRef.current.push(marker);
-        allPoints.push({ lat: issue.latitude, lng: issue.longitude });
       });
 
       // Current location marker
@@ -132,39 +140,41 @@ export default function MapPanel({
         const locIcon = L.divIcon({
           className: 'current-location',
           html: `<div style="
-            width:12px;height:12px;border-radius:50%;
+            width:14px;height:14px;border-radius:50%;
             background:#4285f4;border:3px solid #fff;
-            box-shadow:0 0 8px rgba(66,133,244,0.6);
+            box-shadow:0 0 10px rgba(66,133,244,0.7);
           "></div>`,
-          iconSize: [12, 12],
-          iconAnchor: [6, 6],
+          iconSize: [14, 14],
+          iconAnchor: [7, 7],
         });
         const locMarker = L.marker(
           [currentLocation.latitude, currentLocation.longitude],
-          { icon: locIcon },
+          { icon: locIcon, zIndexOffset: 1000 },
         )
-          .bindPopup('<b>Your location</b>')
+          .bindPopup('<b>📍 Your location</b>')
           .addTo(map);
         markersRef.current.push(locMarker);
-        allPoints.push({
-          lat: currentLocation.latitude,
-          lng: currentLocation.longitude,
-        });
       }
 
-      // Fit map to points
-      if (allPoints.length > 1) {
-        const bounds = L.latLngBounds(
-          allPoints.map((p) => [p.lat, p.lng] as [number, number]),
+      // Route trail polyline
+      if (trailRef.current) {
+        map.removeLayer(trailRef.current);
+        trailRef.current = null;
+      }
+      if (routePoints.length > 1) {
+        const latlngs = routePoints.map(
+          (p) => [p.latitude, p.longitude] as [number, number],
         );
-        map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
-      } else if (allPoints.length === 1) {
-        map.setView([allPoints[0].lat, allPoints[0].lng], 15);
+        trailRef.current = L.polyline(latlngs, {
+          color: '#6570e8',
+          weight: 4,
+          opacity: 0.8,
+        }).addTo(map);
       }
     };
 
-    void updateMarkers();
-  }, [events, sharedIssues, currentLocation]);
+    void updateMap();
+  }, [events, sharedIssues, currentLocation, routePoints]);
 
   const totalMarkers =
     events.length + sharedIssues.length + (currentLocation ? 1 : 0);
@@ -174,22 +184,33 @@ export default function MapPanel({
       <View style={styles.mapHeader}>
         <View>
           <Text style={styles.cardLabel}>ROAD MAP</Text>
-          <Text style={styles.mapTitle}>Interactive OpenStreetMap</Text>
+          <Text style={styles.mapTitle}>Live location tracking</Text>
         </View>
-        <Pressable
-          accessibilityRole="button"
-          disabled={isRefreshing}
-          onPress={onRefresh}
-          style={styles.refreshButton}
-        >
-          {isRefreshing ? (
-            <ActivityIndicator color="#5963cd" size="small" />
-          ) : (
-            <Text style={styles.refreshText}>
-              {totalMarkers} markers · Refresh
-            </Text>
-          )}
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              followRef.current = !followRef.current;
+            }}
+            style={styles.refreshButton}
+          >
+            <Text style={styles.refreshText}>📍 Follow</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={isRefreshing}
+            onPress={onRefresh}
+            style={styles.refreshButton}
+          >
+            {isRefreshing ? (
+              <ActivityIndicator color="#5963cd" size="small" />
+            ) : (
+              <Text style={styles.refreshText}>
+                {totalMarkers} markers
+              </Text>
+            )}
+          </Pressable>
+        </View>
       </View>
       <div
         ref={mapRef}
@@ -200,8 +221,13 @@ export default function MapPanel({
           zIndex: 1,
         }}
       />
+      {routePoints.length > 1 ? (
+        <Text style={styles.routeInfo}>
+          🛤️ Route: {routePoints.length} GPS points recorded
+        </Text>
+      ) : null}
       <Text style={styles.mapAttribution}>
-        © OpenStreetMap contributors · PC browser preview
+        © OpenStreetMap contributors · Live tracking preview
       </Text>
     </View>
   );
@@ -221,6 +247,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     padding: 16,
+  },
+  headerActions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 6,
   },
   cardLabel: {
     color: '#6570d8',
@@ -246,6 +277,13 @@ const styles = StyleSheet.create({
     color: '#5963cd',
     fontSize: 11,
     fontWeight: '800',
+  },
+  routeInfo: {
+    color: '#5963cd',
+    fontSize: 12,
+    fontWeight: '600',
+    paddingHorizontal: 12,
+    paddingTop: 8,
   },
   mapAttribution: {
     color: '#777c90',

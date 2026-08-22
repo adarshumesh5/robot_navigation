@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import MapView, { Marker, UrlTile, type Region } from 'react-native-maps';
+import MapView, { Marker, Polyline, UrlTile, type Region } from 'react-native-maps';
 import type { ImpactEvent } from '../App';
 import type { RoadIssue } from './api';
 
@@ -13,6 +13,7 @@ export type MapPanelProps = {
   events: ImpactEvent[];
   sharedIssues: RoadIssue[];
   currentLocation: Coordinate | null;
+  routePoints: Coordinate[];
   onRefresh: () => void;
   isRefreshing: boolean;
 };
@@ -33,45 +34,66 @@ export default function MapPanel({
   events,
   sharedIssues,
   currentLocation,
+  routePoints,
   onRefresh,
   isRefreshing,
 }: MapPanelProps) {
   const [region, setRegion] = useState<Region>(DEFAULT_REGION);
+  const [followMode, setFollowMode] = useState(true);
 
   useEffect(() => {
-    if (!currentLocation) return;
+    if (!currentLocation || !followMode) return;
     setRegion({
       latitude: currentLocation.latitude,
       longitude: currentLocation.longitude,
-      latitudeDelta: 0.03,
-      longitudeDelta: 0.03,
+      latitudeDelta: 0.008,
+      longitudeDelta: 0.008,
     });
-  }, [currentLocation]);
+  }, [currentLocation, followMode]);
 
   return (
     <View style={styles.mapCard}>
       <View style={styles.mapHeader}>
         <View>
           <Text style={styles.cardLabel}>ROAD MAP</Text>
-          <Text style={styles.mapTitle}>Possible impact locations</Text>
+          <Text style={styles.mapTitle}>Live location tracking</Text>
         </View>
-        <Pressable
-          accessibilityRole="button"
-          disabled={isRefreshing}
-          onPress={onRefresh}
-          style={styles.refreshButton}
-        >
-          {isRefreshing ? (
-            <ActivityIndicator color="#5963cd" size="small" />
-          ) : (
-            <Text style={styles.refreshText}>{sharedIssues.length} shared · Refresh</Text>
-          )}
-        </Pressable>
+        <View style={styles.headerActions}>
+          {currentLocation ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setFollowMode((prev) => !prev)}
+              style={({ pressed }) => [
+                styles.followButton,
+                followMode && styles.followButtonActive,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={[styles.followText, followMode && styles.followTextActive]}>
+                {followMode ? '📍 Following' : '📍 Follow me'}
+              </Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            disabled={isRefreshing}
+            onPress={onRefresh}
+            style={styles.refreshButton}
+          >
+            {isRefreshing ? (
+              <ActivityIndicator color="#5963cd" size="small" />
+            ) : (
+              <Text style={styles.refreshText}>{sharedIssues.length} shared</Text>
+            )}
+          </Pressable>
+        </View>
       </View>
       <MapView
         style={styles.map}
         initialRegion={DEFAULT_REGION}
         region={region}
+        showsUserLocation={!!currentLocation}
+        showsMyLocationButton={false}
         mapType="none"
       >
         <UrlTile
@@ -79,6 +101,14 @@ export default function MapPanel({
           maximumZ={19}
           tileSize={256}
         />
+        {/* GPS route trail */}
+        {routePoints.length > 1 ? (
+          <Polyline
+            coordinates={routePoints}
+            strokeColor="#6570e8"
+            strokeWidth={4}
+          />
+        ) : null}
         {events.map((event) =>
           event.latitude !== null && event.longitude !== null ? (
             <Marker
@@ -91,7 +121,7 @@ export default function MapPanel({
                     ? '#e1a52e'
                     : '#6570e8'
               }
-              title="Local possible road impact"
+              title="Possible road impact"
               description={`${event.severity} · ${formatSpeed(event.speedKmh)}`}
             />
           ) : null,
@@ -106,6 +136,11 @@ export default function MapPanel({
           />
         ))}
       </MapView>
+      {routePoints.length > 1 ? (
+        <Text style={styles.routeInfo}>
+          🛤️ Route: {routePoints.length} GPS points recorded
+        </Text>
+      ) : null}
       <Text style={styles.mapAttribution}>© OpenStreetMap contributors</Text>
     </View>
   );
@@ -126,6 +161,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     padding: 16,
   },
+  headerActions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
   cardLabel: {
     color: '#6570d8',
     fontSize: 11,
@@ -137,6 +177,28 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     marginTop: 6,
+  },
+  followButton: {
+    alignItems: 'center',
+    backgroundColor: '#eef0ff',
+    borderRadius: 10,
+    justifyContent: 'center',
+    minHeight: 30,
+    paddingHorizontal: 10,
+  },
+  followButtonActive: {
+    backgroundColor: '#6570e8',
+  },
+  followText: {
+    color: '#5963cd',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  followTextActive: {
+    color: '#ffffff',
+  },
+  pressed: {
+    opacity: 0.8,
   },
   refreshButton: {
     alignItems: 'center',
@@ -152,8 +214,15 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   map: {
-    height: 250,
+    height: 300,
     width: '100%',
+  },
+  routeInfo: {
+    color: '#5963cd',
+    fontSize: 12,
+    fontWeight: '600',
+    paddingHorizontal: 12,
+    paddingTop: 8,
   },
   mapAttribution: {
     color: '#777c90',
