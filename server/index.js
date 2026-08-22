@@ -1,6 +1,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { aggregateRoadIssues } = require('./aggregation');
 
 const PORT = Number(process.env.PORT) || 8787;
 const DATA_DIRECTORY = path.join(__dirname, 'data');
@@ -80,6 +81,11 @@ const server = http.createServer(async (request, response) => {
 
   if (request.method === 'GET' && request.url === '/api/events') {
     sendJson(response, 200, { events: readEvents() });
+    return;
+  }
+
+  if (request.method === 'GET' && request.url === '/api/road-issues') {
+    sendJson(response, 200, { issues: aggregateRoadIssues(readEvents()) });
     return;
   }
 

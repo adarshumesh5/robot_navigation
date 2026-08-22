@@ -12,6 +12,7 @@ A cross-platform mobile proof of concept for detecting possible potholes from ph
 - Keep detected events visible in the app for review.
 - Display event markers on a local map.
 - Upload saved events to the local development API with the Sync button.
+- Group shared events into road issues and show their confidence on the map.
 
 This is an early experiment, not a certified pothole detector. The first goal is to collect real sensor data and learn which signals are useful.
 
@@ -34,7 +35,7 @@ When using a physical phone, set `EXPO_PUBLIC_API_URL` to the computer's local n
 
 ## Next steps
 
-1. Add shared report aggregation and confidence scoring.
-2. Test on different phones and vehicles.
-3. Tune the detector using labeled road data.
-4. Replace the development API with authenticated production infrastructure.
+1. Test on different phones and vehicles.
+2. Tune the detector using labeled road data.
+3. Replace the development API with authenticated production infrastructure.
+4. Add an administrator dashboard and government export workflow.
